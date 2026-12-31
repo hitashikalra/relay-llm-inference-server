@@ -24,8 +24,12 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install CPU model runtime
-        run: python -m pip install -e '.[model]'
+      - name: Install CPU-only PyTorch
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Transformers and Relay
+        run: |
+          python -m pip install 'transformers>=4.45,<5' 'accelerate>=0.34'
+          python -m pip install -e .
       - name: Run real Hugging Face model through Relay
         env:
           RELAY_MODEL: sshleifer/tiny-gpt2
