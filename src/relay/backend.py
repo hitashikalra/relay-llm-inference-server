@@ -45,6 +45,7 @@ class TransformersBackend(ModelBackend):
         self._model = None
         self._tokenizer = None
         self._lock = threading.Lock()
+        self._generation_lock = threading.Lock()
 
     def _load(self) -> None:
         if self._model is not None:
@@ -85,7 +86,7 @@ class TransformersBackend(ModelBackend):
             kwargs.update(do_sample=True, temperature=temperature, top_p=top_p)
         else:
             kwargs.update(do_sample=False)
-        with torch.inference_mode():
+        with self._generation_lock, torch.inference_mode():
             output = self._model.generate(**encoded, **kwargs)
         prompt_width = encoded["input_ids"].shape[1]
         results = []
@@ -111,7 +112,12 @@ class TransformersBackend(ModelBackend):
             kwargs.update(do_sample=True, temperature=temperature, top_p=top_p)
         else:
             kwargs.update(do_sample=False)
-        worker = Thread(target=self._model.generate, kwargs=kwargs, daemon=True)
+
+        def generate_in_worker():
+            with self._generation_lock:
+                self._model.generate(**kwargs)
+
+        worker = Thread(target=generate_in_worker, daemon=True)
         worker.start()
         emitted = ""
         for chunk in streamer:

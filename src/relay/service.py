@@ -28,7 +28,7 @@ class InferenceService:
         self.max_batch_size = max_batch_size
         self.batch_window = batch_window_ms / 1000.0
         self._stream_semaphore = asyncio.Semaphore(max_concurrent)
-        self._queue: asyncio.Queue = asyncio.Queue()
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=max_batch_size * 16)
         self._worker: asyncio.Task | None = None
         self.stats = ServiceStats()
 
@@ -66,6 +66,7 @@ class InferenceService:
                 else:
                     deferred.append(item)
             for item in deferred:
+                self._queue.task_done()
                 await self._queue.put(item)
             started = time.perf_counter()
             self.stats.active += len(batch)
