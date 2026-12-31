@@ -6,11 +6,11 @@ Relay is an experimental HTTP inference server for decoder-only language models.
 
 - FastAPI endpoints for health, metrics, standard completions, and server-sent-event streaming.
 - Lazy Hugging Face Transformers model loading.
-- Greedy or temperature/top-p sampled generation.
-- Stop-string handling.
+- Greedy or temperature/top-p sampled generation and stop strings.
 - Bounded concurrent request execution using an async semaphore.
 - Pluggable backend interface and deterministic fake backend for tests.
-- CI checks for tests and linting.
+- Client-side benchmark harness for latency and streaming time-to-first-token.
+- Docker image definition and GitHub Actions CI.
 
 > Scope note: this release provides bounded concurrent request handling. It does not claim continuous batching, a custom paged KV cache, multi-GPU scheduling, or production-grade cancellation. Those require a scheduler and model-runtime integration beyond this MVP.
 
@@ -48,17 +48,12 @@ Model weights are downloaded by Transformers on the first generation request. Ha
 
 ## API
 
-### Health
+- `GET /health`: process-level health.
+- `GET /metrics`: process-local request counts, active requests, errors, and accumulated inference time.
+- `POST /v1/completions`: JSON completion request.
+- `POST /v1/completions/stream`: server-sent events containing JSON text chunks and a final `[DONE]` event.
 
-`GET /health`
-
-### Metrics
-
-`GET /metrics` returns process-local request counts, active requests, errors, and accumulated inference time.
-
-### Completion
-
-`POST /v1/completions`
+Example completion body:
 
 ```json
 {
@@ -70,10 +65,6 @@ Model weights are downloaded by Transformers on the first generation request. Ha
 }
 ```
 
-### Streaming completion
-
-`POST /v1/completions/stream` returns server-sent events with JSON text chunks and a final `[DONE]` event.
-
 ## Configuration
 
 | Variable | Default | Description |
@@ -81,18 +72,39 @@ Model weights are downloaded by Transformers on the first generation request. Ha
 | `RELAY_MODEL` | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` | Hugging Face model identifier |
 | `RELAY_MAX_CONCURRENT` | `2` | Maximum in-flight generation calls per process |
 
+## Benchmark
+
+With a model server running:
+
+```bash
+python scripts/benchmark.py --requests 20 --concurrency 4 --max-new-tokens 128
+python scripts/benchmark.py --requests 20 --concurrency 4 --stream
+```
+
+The script records client-observed latency and, for streaming, time-to-first-event. Save results with `--output results/run.json`. Record model ID, hardware, warmup policy, and server settings separately. No performance results are claimed in this repository.
+
+## Docker
+
+```bash
+docker build -t relay-inference .
+docker run --rm -p 8000:8000 -e RELAY_MODEL=TinyLlama/TinyLlama-1.1B-Chat-v1.0 relay-inference
+```
+
+The image installs the API package but not the optional model dependencies. For real inference, build an image with the `model` extra or install those dependencies in the image; this keeps the default image small and avoids pulling a heavyweight runtime by default.
+
 ## Architecture
 
 - `backend.py`: abstract backend and optional Transformers implementation.
 - `service.py`: concurrency bound, async thread offloading, and metrics.
 - `schemas.py`: validated request/response contracts.
 - `app.py`: HTTP routes and SSE transport.
+- `scripts/benchmark.py`: concurrent client load and latency measurements.
 
 ## Tests and quality
 
 ```bash
 pytest -q
-ruff check src tests
+ruff check src tests scripts
 ```
 
 Tests use a fake backend and do not download model weights. For a real model smoke test, install the `model` extra and send a completion request to a running server.
