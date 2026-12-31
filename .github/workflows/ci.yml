@@ -32,5 +32,5 @@ jobs:
           python -m pip install -e .
       - name: Run real Hugging Face model through Relay
         env:
-          RELAY_MODEL: sshleifer/tiny-gpt2
+          RELAY_MODEL: NeuML/tiny-gpt2
         run: python scripts/model_smoke.py
