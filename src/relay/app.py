@@ -18,6 +18,8 @@ def create_app(service: InferenceService | None = None) -> FastAPI:
     inference = service or InferenceService(
         TransformersBackend(os.getenv("RELAY_MODEL")),
         max_concurrent=int(os.getenv("RELAY_MAX_CONCURRENT", "2")),
+        max_batch_size=int(os.getenv("RELAY_MAX_BATCH_SIZE", "4")),
+        batch_window_ms=float(os.getenv("RELAY_BATCH_WINDOW_MS", "8")),
     )
     app.state.inference = inference
 

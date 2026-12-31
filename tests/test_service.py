@@ -1,9 +1,11 @@
+import asyncio
 from collections.abc import Iterator
 
 from fastapi.testclient import TestClient
 
 from relay.app import create_app
 from relay.backend import Generation, ModelBackend
+from relay.schemas import GenerationRequest
 from relay.service import InferenceService
 
 
@@ -39,3 +41,26 @@ def test_streaming_sends_chunks_and_done():
 def test_request_validation():
     client = TestClient(create_app(InferenceService(FakeBackend())))
     assert client.post("/v1/completions", json={"prompt": ""}).status_code == 422
+
+
+class BatchRecordingBackend(FakeBackend):
+    def __init__(self):
+        self.batch_sizes = []
+
+    def generate_many(self, prompts, *, max_new_tokens, temperature, top_p, stop):
+        self.batch_sizes.append(len(prompts))
+        return [Generation(f"reply:{prompt}", len(prompt.split()), 2) for prompt in prompts]
+
+
+def test_concurrent_requests_are_microbatched():
+    backend = BatchRecordingBackend()
+    service = InferenceService(backend, max_batch_size=4, batch_window_ms=20)
+    requests = [GenerationRequest(prompt=f"prompt {i}") for i in range(3)]
+
+    async def run_batch():
+        return await asyncio.gather(*(service.generate(r) for r in requests))
+
+    responses = asyncio.run(run_batch())
+    assert [response.text for response in responses] == [f"reply:prompt {i}" for i in range(3)]
+    assert backend.batch_sizes == [3]
+    assert service.metrics()["batches_total"] == 1

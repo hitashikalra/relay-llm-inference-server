@@ -24,6 +24,13 @@ class ModelBackend(ABC):
                  top_p: float, stop: list[str]) -> Generation:
         raise NotImplementedError
 
+    def generate_many(self, prompts: list[str], *, max_new_tokens: int,
+                      temperature: float, top_p: float, stop: list[str]) -> list[Generation]:
+        """Fallback for backends without native batch generation."""
+        return [self.generate(prompt, max_new_tokens=max_new_tokens,
+                              temperature=temperature, top_p=top_p, stop=stop)
+                for prompt in prompts]
+
     @abstractmethod
     def stream(self, prompt: str, *, max_new_tokens: int, temperature: float,
                top_p: float, stop: list[str]) -> Iterator[str]:
@@ -57,25 +64,37 @@ class TransformersBackend(ModelBackend):
                 )
                 if self._tokenizer.pad_token_id is None:
                     self._tokenizer.pad_token = self._tokenizer.eos_token
+                self._tokenizer.padding_side = "left"
 
     def generate(self, prompt: str, *, max_new_tokens: int, temperature: float,
                  top_p: float, stop: list[str]) -> Generation:
+        return self.generate_many([prompt], max_new_tokens=max_new_tokens,
+                                  temperature=temperature, top_p=top_p, stop=stop)[0]
+
+    def generate_many(self, prompts: list[str], *, max_new_tokens: int,
+                      temperature: float, top_p: float, stop: list[str]) -> list[Generation]:
         import torch
+        if not prompts:
+            return []
         self._load()
-        inputs = self._tokenizer(prompt, return_tensors="pt")
+        encoded = self._tokenizer(prompts, return_tensors="pt", padding=True)
         device = next(self._model.parameters()).device
-        inputs = {k: v.to(device) for k, v in inputs.items()}
+        encoded = {key: value.to(device) for key, value in encoded.items()}
         kwargs = {"max_new_tokens": max_new_tokens, "pad_token_id": self._tokenizer.pad_token_id}
         if temperature > 0:
             kwargs.update(do_sample=True, temperature=temperature, top_p=top_p)
         else:
             kwargs.update(do_sample=False)
         with torch.inference_mode():
-            output = self._model.generate(**inputs, **kwargs)
-        prompt_len = inputs["input_ids"].shape[1]
-        generated = output[0][prompt_len:]
-        text = _apply_stop(self._tokenizer.decode(generated, skip_special_tokens=True), stop)
-        return Generation(text, int(prompt_len), int(generated.shape[0]))
+            output = self._model.generate(**encoded, **kwargs)
+        prompt_width = encoded["input_ids"].shape[1]
+        results = []
+        for index in range(len(prompts)):
+            generated = output[index][prompt_width:]
+            text = _apply_stop(self._tokenizer.decode(generated, skip_special_tokens=True), stop)
+            results.append(Generation(text, int(encoded["attention_mask"][index].sum()),
+                                      int(generated.shape[0])))
+        return results
 
     def stream(self, prompt: str, *, max_new_tokens: int, temperature: float,
                top_p: float, stop: list[str]) -> Iterator[str]:
@@ -98,9 +117,8 @@ class TransformersBackend(ModelBackend):
         for chunk in streamer:
             emitted += chunk
             clipped = _apply_stop(emitted, stop)
-            previous_length = len(emitted) - len(chunk)
-            if len(clipped) > previous_length:
-                yield clipped[previous_length:]
+            if len(clipped) > len(emitted) - len(chunk):
+                yield clipped[len(emitted) - len(chunk):]
             if clipped != emitted:
                 break
         worker.join(timeout=5)
