@@ -74,10 +74,10 @@ class TransformersBackend(ModelBackend):
 
     def generate_many(self, prompts: list[str], *, max_new_tokens: int,
                       temperature: float, top_p: float, stop: list[str]) -> list[Generation]:
-        import torch
         if not prompts:
             return []
         self._load()
+        import torch
         encoded = self._tokenizer(prompts, return_tensors="pt", padding=True)
         device = next(self._model.parameters()).device
         encoded = {key: value.to(device) for key, value in encoded.items()}
