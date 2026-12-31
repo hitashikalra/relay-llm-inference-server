@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
@@ -42,10 +43,10 @@ def create_app(service: InferenceService | None = None) -> FastAPI:
         async def events():
             try:
                 async for chunk in inference.stream(request):
-                    yield f"data: {json.dumps({'text': chunk})}\\n\\n"
-                yield "data: [DONE]\\n\\n"
+                    yield f"data: {json.dumps({'text': chunk})}\n\n"
+                yield "data: [DONE]\n\n"
             except Exception:
-                yield f"data: {json.dumps({'error': 'Generation failed'})}\\n\\n"
+                yield f"data: {json.dumps({'error': 'Generation failed'})}\n\n"
         return StreamingResponse(events(), media_type="text/event-stream")
 
     return app
